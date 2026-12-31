@@ -290,7 +290,7 @@ def main(page: ft.Page):
         style=ft.ButtonStyle(
             bgcolor=CYAN,
             color="#04121D",
-            padding=ft.padding.symmetric(horizontal=24, vertical=15),
+            padding=ft.Padding.symmetric(horizontal=24, vertical=15),
         ),
     )
 
