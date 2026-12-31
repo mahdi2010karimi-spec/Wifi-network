@@ -81,6 +81,7 @@ def main(page: ft.Page):
                     last, last_size = now, size
         mbps = size * 8 / (time.perf_counter() - start) / 1_000_000
         show_speed(mbps)
+        ui["speed"] = f"{mbps:.0f}"
         out(f"Download speed: {mbps:.2f} Mbps")
         ng.save_line(f"Speed: {mbps:.2f} Mbps")
 
@@ -90,7 +91,72 @@ def main(page: ft.Page):
                                 capture_output=True, text=True, timeout=20)
         out(result.stdout or result.stderr)
 
+    def prop(name):
+        try:
+            return subprocess.run(["getprop", name], capture_output=True,
+                                  text=True, timeout=5).stdout.strip() or "Unknown"
+        except (OSError, subprocess.SubprocessError):
+            return "Unknown"
+
+    def row(icon, label, value):
+        return ft.Container(
+            bgcolor="#0B1A14", border_radius=14, padding=12,
+            border=ft.Border.all(1, "#16402C"),
+            content=ft.Row(spacing=14, controls=[
+                ft.Icon(icon, color=DIM, size=22),
+                ft.Column(spacing=0, expand=True, controls=[
+                    ft.Text(label, size=11, color=DIM),
+                    ft.Text(value, size=15, selectable=True)])]))
+
+    def heading(text):
+        return ft.Text(text, size=13, weight=ft.FontWeight.BOLD, color=GREEN)
+
+    def show_device_info():
+        ui["log"], ui["gauge"] = None, None
+        ui["monitor"] += 1
+        ip = ng.local_ip()
+        internet = ft.Text("Checking...", color=GOLD, size=12)
+        status = ft.Container(
+            border_radius=18, padding=18, bgcolor="#0B1F17", shadow=glow(GREEN, 0.25),
+            border=ft.Border.all(1, GREEN),
+            content=ft.Row(spacing=16, controls=[
+                ft.Icon(I.WIFI, size=46, color=GREEN),
+                ft.Column(spacing=0, controls=[
+                    ft.Text("STATUS", size=11, color=DIM),
+                    ft.Text("Connected" if ip else "Not connected", size=20,
+                            weight=ft.FontWeight.BOLD),
+                    ft.Text(ip or "--", color=CYAN, selectable=True),
+                    internet])]))
+        guess = ip.rsplit(".", 1)[0] + ".1" if ip else "--"
+        body.controls = [
+            ft.Row([ft.IconButton(I.ARROW_BACK, icon_color=GREEN,
+                                  on_click=lambda e: show_home()),
+                    ft.Text("Device Info", size=22, color=GREEN,
+                            weight=ft.FontWeight.BOLD)]),
+            status,
+            heading("DEVICE DETAILS"),
+            row(I.PHONE_ANDROID, "Model",
+                f"{prop('ro.product.manufacturer')} {prop('ro.product.model')}"),
+            row(I.ANDROID, "OS Version",
+                f"Android {prop('ro.build.version.release')}"),
+            row(I.MEMORY, "Processor", prop("ro.product.cpu.abi")),
+            heading("NETWORK DETAILS"),
+            row(I.LAN, "Local IP", ip or "--"),
+            row(I.ROUTER, "Router IP (guess)", guess)]
+        page.update()
+
+        def check():
+            online = ng.is_online()
+            internet.value = "Internet OK" if online else "No internet"
+            internet.color = GREEN if online else PINK
+            page.update()
+
+        page.run_thread(check)
+
     def open_section(title, about, icon, color, job, kind):
+        if title == "Device Info":
+            show_device_info()
+            return
         log = ft.ListView(height=330, auto_scroll=True, spacing=3)
         ui["log"] = log
         busy = ft.ProgressBar(visible=False, color=color)
@@ -204,7 +270,7 @@ def main(page: ft.Page):
         ("Ping", "Ping 8.8.8.8 five times", I.SENSORS, VIOLET, ping, "auto"),
         ("Internet", "Check DNS status", I.PUBLIC, CYAN, ng.internet_check, "auto"),
         ("My IP", "Your local address", I.LAN, GREEN, ng.network_info, "auto"),
-        ("Phone Info", "System details", I.PHONE_ANDROID, VIOLET, ng.device_info, "auto"),
+        ("Device Info", "Phone and network details", I.PHONE_ANDROID, VIOLET, ng.device_info, "auto"),
         ("History", "Past tests and report", I.HISTORY, GOLD, history, "history"),
         ("Save Report", "Save results to a file", I.SAVE, CYAN, ng.save_report, "manual"),
         ("Outage Monitor", "Log internet disconnects", I.MONITOR_HEART, PINK, None, "monitor"),
@@ -230,31 +296,133 @@ def main(page: ft.Page):
                 ft.Text(title, size=15, weight=ft.FontWeight.BOLD),
                 ft.Text(about, size=11, color=DIM, max_lines=2)]))
 
+    def card(section, height, note=None, expand=True):
+        title, about, icon, color = section[:4]
+        items = [ft.Container(width=40, height=40, border_radius=12, bgcolor=color,
+                              alignment=ft.Alignment(0, 0),
+                              content=ft.Icon(icon, color=BG, size=24))]
+        if note:
+            items.append(ft.Text(title, size=15, weight=ft.FontWeight.BOLD))
+            items.append(ft.Text(note, size=11, color=DIM))
+        else:
+            items.append(ft.Container(expand=True))
+            items.append(ft.Text(title, size=14, weight=ft.FontWeight.BOLD))
+        return ft.Container(height=height, expand=expand, bgcolor=CARD,
+                            border_radius=20, padding=14, ink=True,
+                            on_click=lambda e: open_section(*section),
+                            content=ft.Column(spacing=6, controls=items))
+
+    def column(*items):
+        return ft.Column(expand=True, spacing=12, controls=list(items),
+                         horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+
+    def show_tools():
+        ui["log"], ui["gauge"] = None, None
+        ui["monitor"] += 1
+        status = ft.Container(
+            border_radius=22, padding=18, bgcolor=CARD,
+            border=ft.Border.all(1, "#3A2F78"),
+            content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                ft.Column(spacing=2, controls=[
+                    ft.Text("Current Wi-Fi", size=12, color=DIM),
+                    ft.Text(f"{ng.local_ip() or 'Not connected'}", size=19,
+                            weight=ft.FontWeight.BOLD),
+                    ft.Text("WiFi Sentry", size=12, color=CYAN)]),
+                ft.Column(spacing=0, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                          controls=[
+                    ft.Text(ui.get("speed", "--"), size=34, weight=ft.FontWeight.W_900),
+                    ft.Text("Mbps", size=11, color=DIM)])]))
+        bento = ft.Row(spacing=12, vertical_alignment=ft.CrossAxisAlignment.START, controls=[
+            column(card(sections[1], 232, "Check your router for open ports "
+                        "that could let intruders in.", expand=False)),
+            column(card(sections[2], 110, expand=False),
+                   card(sections[0], 110, expand=False))])
+        row = ft.Row(spacing=12, controls=[card(sections[10], 110),
+                                           card(sections[4], 110)])
+        hero = ft.Container(
+            border_radius=22, padding=18, bgcolor=BLUE, shadow=glow(BLUE, 0.5),
+            ink=True, on_click=lambda e: open_section(*scan),
+            content=ft.Column(spacing=14,
+                              horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                              controls=[
+                ft.Row(spacing=14, controls=[
+                    ft.Icon(I.MANAGE_SEARCH, size=48, color=ft.Colors.WHITE),
+                    ft.Text("Comprehensive\nsecurity scan", size=18,
+                            weight=ft.FontWeight.BOLD)]),
+                ft.Container(bgcolor="#1E45D8", border_radius=12, height=40,
+                             alignment=ft.Alignment(0, 0),
+                             content=ft.Text("Start now", weight=ft.FontWeight.BOLD))]))
+        more = ft.ResponsiveRow(spacing=12, run_spacing=12, controls=[
+            tile(sections[i]) for i in (3, 5, 6, 7, 8, 9)])
+        body.controls = [status, bento, row, hero,
+                         ft.Text("More tools", size=16, weight=ft.FontWeight.BOLD), more]
+        page.update()
+
+    def pill(label, icon, color, section):
+        return ft.Container(
+            expand=True, height=64, border_radius=18, bgcolor="#1A1668", ink=True,
+            border=ft.Border.all(1, "#3D37A8"),
+            on_click=lambda e: open_section(*section),
+            content=ft.Row(alignment=ft.MainAxisAlignment.CENTER, controls=[
+                ft.Icon(icon, color=color, size=28),
+                ft.Text(label, weight=ft.FontWeight.BOLD)]))
+
+    def info(icon, text):
+        return ft.Row(spacing=6, tight=True, controls=[
+            ft.Icon(icon, size=14, color=CYAN), ft.Text(text, size=12)])
+
     def show_home():
         ui["log"], ui["gauge"] = None, None
         ui["monitor"] += 1
-        ip = ng.local_ip() if hasattr(ng, "local_ip") else None
+        ip = ng.local_ip()
+        speed = ui.get("speed", "--")
         status = ft.Container(
-            border_radius=26, padding=22, shadow=glow(VIOLET, 0.35),
-            gradient=ft.LinearGradient(colors=["#2A1A6B", "#12306B"],
+            border_radius=20, padding=16, bgcolor="#1D1663", ink=True,
+            on_click=lambda e: open_section(*sections[7]),
+            content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                ft.Column(spacing=8, controls=[
+                    info(I.VERIFIED_USER, "Connected" if ip else "Not connected"),
+                    ft.Text(ip or "--", size=12, color=DIM)]),
+                ft.Column(spacing=8, controls=[
+                    info(I.DOWNLOAD, f"{speed} Mbps"),
+                    info(I.HOME, "Home Wi-Fi")])]))
+        power = ft.Container(
+            width=190, height=190, border_radius=95, ink=True, padding=12,
+            shadow=ft.BoxShadow(blur_radius=45, color=ft.Colors.with_opacity(0.6, CYAN)),
+            gradient=ft.LinearGradient(colors=[CYAN, "#7C3AED"],
                                        begin=ft.Alignment(-1, -1),
                                        end=ft.Alignment(1, 1)),
-            content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                ft.Column(spacing=4, controls=[
-                    ft.Text("WIFI SENTRY", size=26, weight=ft.FontWeight.W_900),
-                    ft.Text(f"IP  {ip}" if ip else "Your home Wi-Fi guardian",
-                            color=ft.Colors.WHITE_70)]),
-                ft.Icon(I.WIFI, size=52, color=CYAN)]))
-        hero = ft.Container(
-            border_radius=26, padding=20, bgcolor=BLUE, shadow=glow(BLUE, 0.5),
-            ink=True, on_click=lambda e: open_section(*scan),
-            content=ft.Row(spacing=16, controls=[
-                ft.Icon(I.MANAGE_SEARCH, size=52, color=ft.Colors.WHITE),
-                ft.Column(spacing=2, expand=True, controls=[
-                    ft.Text("Security Scan", size=19, weight=ft.FontWeight.BOLD),
-                    ft.Text("Tap to start now", color=ft.Colors.WHITE_70)])]))
-        body.controls = [status, hero, ft.ResponsiveRow(
-            spacing=12, run_spacing=12, controls=[tile(s) for s in sections])]
+            on_click=lambda e: open_section(*scan),
+            content=ft.Container(
+                border_radius=90, bgcolor="#1B1570", alignment=ft.Alignment(0, 0),
+                content=ft.Icon(I.POWER_SETTINGS_NEW, size=78, color=ft.Colors.WHITE)))
+        speed_button = ft.Container(
+            width=68, height=68, border_radius=22, bgcolor=CYAN, ink=True,
+            alignment=ft.Alignment(0, 0), shadow=glow(CYAN, 0.6),
+            on_click=lambda e: open_section(*sections[2]),
+            content=ft.Icon(I.SPEED, size=38, color=ft.Colors.WHITE))
+        space = ft.Container(
+            border_radius=30, padding=18,
+            gradient=ft.LinearGradient(colors=["#2B1785", "#170B52", "#0B0424"],
+                                       begin=ft.Alignment(0, -1),
+                                       end=ft.Alignment(0, 1)),
+            content=ft.Column(
+                spacing=18, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Row(spacing=10, alignment=ft.MainAxisAlignment.CENTER, controls=[
+                        ft.Icon(I.PUBLIC, size=46, color=VIOLET),
+                        ft.Column(spacing=0, controls=[
+                            ft.Text("WiFi Sentry", size=26, weight=ft.FontWeight.W_900),
+                            ft.Text("Network Master", color=DIM)])]),
+                    status,
+                    ft.Text("Scan nearby", weight=ft.FontWeight.BOLD),
+                    power,
+                    ft.Row(spacing=12, controls=[
+                        pill("Security", I.SHIELD, VIOLET, sections[1]),
+                        pill("Ping Test", I.SPEED, CYAN, sections[4])]),
+                    ft.Row(alignment=ft.MainAxisAlignment.END,
+                           controls=[speed_button])]))
+        body.controls = [space]
         page.update()
 
     def navigate(e):
@@ -265,13 +433,16 @@ def main(page: ft.Page):
         ui["gauge"] = None
         if index == 0:
             show_home()
+        elif index == 1:
+            show_tools()
         else:
-            open_section(*[scan, sections[2], sections[8]][index - 1])
+            open_section(*[scan, sections[2], sections[8]][index - 2])
 
     page.navigation_bar = ft.NavigationBar(
         bgcolor=CARD, on_change=navigate,
         destinations=[
             ft.NavigationBarDestination(icon=I.GRID_VIEW, label="Home"),
+            ft.NavigationBarDestination(icon=I.WIDGETS, label="Tools"),
             ft.NavigationBarDestination(icon=I.SHIELD, label="Scan"),
             ft.NavigationBarDestination(icon=I.SPEED, label="Speed"),
             ft.NavigationBarDestination(icon=I.HISTORY, label="History")])
