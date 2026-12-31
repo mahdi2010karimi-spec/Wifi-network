@@ -19,7 +19,7 @@ def glow(color, strength=0.25):
 
 
 def main(page: ft.Page):
-    page.title = "Net Guard"
+    page.title = "WiFi Sentry"
     page.theme_mode = ft.ThemeMode.DARK
     page.theme = ft.Theme(color_scheme_seed=CYAN)
     page.bgcolor = BG
@@ -186,7 +186,7 @@ def main(page: ft.Page):
             content=ft.Row(spacing=14, controls=[
                 ft.Icon(I.SHIELD, size=56, color=ft.Colors.WHITE),
                 ft.Column(spacing=0, controls=[
-                    ft.Text("NET GUARD", size=28, weight=ft.FontWeight.W_900),
+                    ft.Text("WIFI SENTRY", size=28, weight=ft.FontWeight.W_900),
                     ft.Text("Your home Wi-Fi guardian", color=ft.Colors.WHITE70)])]))
         body.controls = [header, ft.ResponsiveRow(
             spacing=12, run_spacing=12, controls=[tile(s) for s in sections])]
