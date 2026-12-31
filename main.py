@@ -2,6 +2,7 @@ import os
 import re
 import subprocess
 import time
+import urllib.request
 
 import flet as ft
 
@@ -55,6 +56,33 @@ def main(page: ft.Page):
         original_check_new(found, me)
 
     ng.check_new = check_new
+
+    def show_speed(mbps):
+        if ui.get("gauge"):
+            ring, number = ui["gauge"]
+            number.value = f"{mbps:.1f}"
+            ring.value = min(mbps / 100, 1)
+            page.update()
+
+    def speed_test():
+        out("Downloading about 10 MB...")
+        request = urllib.request.Request(
+            "https://speed.cloudflare.com/__down?bytes=10000000",
+            headers={"User-Agent": "Mozilla/5.0"})
+        show_speed(0)
+        start = last = time.perf_counter()
+        size = last_size = 0
+        with urllib.request.urlopen(request, timeout=15) as response:
+            while chunk := response.read(16384):
+                size += len(chunk)
+                now = time.perf_counter()
+                if now - last >= 0.2:
+                    show_speed((size - last_size) * 8 / (now - last) / 1_000_000)
+                    last, last_size = now, size
+        mbps = size * 8 / (time.perf_counter() - start) / 1_000_000
+        show_speed(mbps)
+        out(f"Download speed: {mbps:.2f} Mbps")
+        ng.save_line(f"Speed: {mbps:.2f} Mbps")
 
     def ping():
         out("Pinging 8.8.8.8 ...")
@@ -171,7 +199,7 @@ def main(page: ft.Page):
     sections = [
         ("Devices", "Find devices on your Wi-Fi", I.RADAR, CYAN, ng.find_devices, "manual"),
         ("Router Check", "Look for open ports on your router", I.ROUTER, PINK, ng.check_router, "router"),
-        ("Speed Test", "Downloads about 10 MB", I.SPEED, GOLD, ng.speed_test, "manual"),
+        ("Speed Test", "Downloads about 10 MB", I.SPEED, GOLD, speed_test, "manual"),
         ("Connection", "Measure response time", I.BOLT, GREEN, ng.connection_test, "auto"),
         ("Ping", "Ping 8.8.8.8 five times", I.SENSORS, VIOLET, ping, "auto"),
         ("Internet", "Check DNS status", I.PUBLIC, CYAN, ng.internet_check, "auto"),
