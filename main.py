@@ -536,13 +536,13 @@ def main(page: ft.Page):
                         ft.Container(
                             width=210,
                             height=210,
-                            alignment=ft.alignment.center,
+                            alignment=ft.Alignment.center,
                             content=speed_ring
                         ),
                         ft.Container(
                             width=210,
                             height=210,
-                            alignment=ft.alignment.center,
+                            alignment=ft.Alignment.center,
                             content=ft.Column(
                                 alignment=ft.MainAxisAlignment.CENTER,
                                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
@@ -616,8 +616,8 @@ def main(page: ft.Page):
         padding=18,
         border_radius=24,
         gradient=ft.LinearGradient(
-            begin=ft.alignment.top_left,
-            end=ft.alignment.bottom_right,
+            begin=ft.Alignment.top_left,
+            end=ft.Alignment.bottom_right,
             colors=[
                 "#075B83",
                 "#2456B7",
