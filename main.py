@@ -187,7 +187,7 @@ def main(page: ft.Page):
                 ft.Icon(I.SHIELD, size=56, color=ft.Colors.WHITE),
                 ft.Column(spacing=0, controls=[
                     ft.Text("WIFI SENTRY", size=28, weight=ft.FontWeight.W_900),
-                    ft.Text("Your home Wi-Fi guardian", color=ft.Colors.WHITE70)])]))
+                    ft.Text("Your home Wi-Fi guardian", color=ft.Colors.WHITE_70)])]))
         body.controls = [header, ft.ResponsiveRow(
             spacing=12, run_spacing=12, controls=[tile(s) for s in sections])]
         page.update()
