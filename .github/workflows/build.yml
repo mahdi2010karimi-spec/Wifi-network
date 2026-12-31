@@ -1,15 +1,32 @@
-name: Build APK
-on: [push, workflow_dispatch]
+
+name: Build Release APK
+
+on:
+  push:
+  workflow_dispatch:
+
 jobs:
   apk:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v6
-      - id: build
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build APK
+        id: build
         uses: flet-dev/flet-build-action@v1
         with:
           target: apk
-      - uses: actions/upload-artifact@v7
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
         with:
           path: ${{ steps.build.outputs.archive-path }}
           archive: false
