@@ -1,46 +1,74 @@
 import os
 import re
+import socket
 import subprocess
 import time
+import urllib.request
+import threading
 
 import flet as ft
-
 import netguard as ng
 
 os.chdir(os.getenv("FLET_APP_STORAGE_DATA", "."))
 
-BG, CARD, DIM = "#050914", "#0E1628", "#7C8BA8"
-CYAN, GREEN, PINK, GOLD, VIOLET = "#22D3EE", "#34F5A1", "#FF4D8D", "#FFC24B", "#A78BFA"
-I = ft.Icons
-
-
-def glow(color, strength=0.25):
-    return ft.BoxShadow(blur_radius=18, color=ft.Colors.with_opacity(strength, color))
+BG = "#070B16"
+PANEL = "#10182B"
+PANEL2 = "#151F36"
+CYAN = "#22D3EE"
+BLUE = "#397BFF"
+PURPLE = "#9367FF"
+GREEN = "#2BE6A6"
+PINK = "#F052A5"
+YELLOW = "#FFC857"
+WHITE = "#F4F7FF"
+MUTED = "#91A0BA"
 
 
 def main(page: ft.Page):
     page.title = "WiFi Sentry"
     page.theme_mode = ft.ThemeMode.DARK
-    page.theme = ft.Theme(color_scheme_seed=CYAN)
     page.bgcolor = BG
-    page.padding = 14
+    page.padding = 0
+    page.rtl = True
+    page.theme = ft.Theme(color_scheme_seed=CYAN, use_material3=True)
 
-    body = ft.Column(expand=True, spacing=14, scroll=ft.ScrollMode.AUTO)
-    ui = {"log": None, "monitor": 0}
+    output = ft.ListView(expand=True, spacing=6, auto_scroll=True)
+    busy = ft.ProgressBar(visible=False, color=CYAN, bgcolor="#26334D")
+    router_ip = ft.TextField(
+        label="IP مودم (خالی = خودکار)",
+        hint_text="192.168.1.1",
+        rtl=False,
+        border_radius=12,
+        bgcolor=PANEL2,
+        border_color="#2C3A57",
+        focused_border_color=CYAN,
+    )
+    action_controls = []
     new_devices = set()
-    router = ft.TextField(label="Router IP (empty = auto)", border_radius=14)
+    monitor_state = {"running": False}
+    current_screen = {"name": "home"}
+    speed_values = {"download": 0.0, "upload": None, "ping": None}
 
-    def out(*args, **kwargs):
+    def refresh():
+        page.update()
+
+    def add_output(*args, **kwargs):
         raw = " ".join(str(a) for a in args)
-        color = PINK if ng.RED in raw else GOLD if ng.YELLOW in raw else GREEN
-        text = re.sub(r"\x1b\[[0-9;]*m", "", raw)
-        if ui["log"] is not None:
-            ui["log"].controls.append(ft.Text(text, color=color, size=13,
-                                              font_family="monospace", selectable=True))
-            page.update()
+        clean = re.sub(r"\x1b\[[0-9;]*m", "", raw)
+        color = "#FF7588" if ng.RED in raw else "#B7C5DA"
+        output.controls.append(
+            ft.Container(
+                padding=ft.padding.symmetric(horizontal=10, vertical=8),
+                bgcolor="#0A1222",
+                border_radius=9,
+                content=ft.Text(clean, size=12, color=color, selectable=True),
+            )
+        )
+        del output.controls[:-150]
+        page.update()
 
-    ng.print = out
-    ng.input = lambda prompt="": (router.value or "") if "modem" in prompt else "no"
+    ng.print = add_output
+    ng.input = lambda prompt="": (router_ip.value or "") if "modem" in prompt.lower() else "no"
 
     original_check_new = ng.check_new
 
@@ -48,153 +76,503 @@ def main(page: ft.Page):
         new_devices.clear()
         new_devices.update(set(found) - ng.load_known() - {me})
         original_check_new(found, me)
+        save_devices_button.visible = bool(new_devices)
+        page.update()
 
     ng.check_new = check_new
 
-    def ping():
-        out("Pinging 8.8.8.8 ...")
-        result = subprocess.run(["ping", "-c", "5", "8.8.8.8"],
-                                capture_output=True, text=True, timeout=20)
-        out(result.stdout or result.stderr)
+    def set_busy(value):
+        busy.visible = value
+        for control in action_controls:
+            control.disabled = value
+        speed_start.disabled = value
+        page.update()
 
-    def open_section(title, about, icon, color, job, kind):
-        log = ft.ListView(height=330, auto_scroll=True, spacing=3)
-        ui["log"] = log
-        busy = ft.ProgressBar(visible=False, color=color)
-        back = ft.IconButton(I.ARROW_BACK, icon_color=color,
-                             on_click=lambda e: show_home())
-        start = ft.Button("Run again" if kind == "auto" else "Start", icon=I.PLAY_ARROW,
-                          color=BG, bgcolor=color, height=48)
-        save = ft.Button("These are all mine - save", icon=I.VERIFIED, visible=False)
-
-        def work():
-            busy.visible, start.disabled, back.disabled = True, True, True
-            save.visible = False
-            log.controls.clear()
-            new_devices.clear()
-            page.update()
+    def run_job(job):
+        def worker():
+            set_busy(True)
             try:
                 job()
-            except Exception as error:
-                out(f"{ng.RED}Error: {error}")
-            busy.visible, start.disabled, back.disabled = False, False, False
-            save.visible = bool(new_devices)
-            page.update()
+            except Exception as exc:
+                add_output(f"خطا: {exc}")
+            finally:
+                set_busy(False)
+        page.run_thread(worker)
 
-        def save_devices(e):
-            ng.save_known(ng.load_known() | new_devices)
-            save.visible = False
-            out("Saved.")
+    def save_devices(e):
+        ng.save_known(ng.load_known() | new_devices)
+        save_devices_button.visible = False
+        add_output("دستگاه‌های انتخاب‌شده ذخیره شدند.")
+        page.update()
 
-        def clear(e):
+    save_devices_button = ft.Button(
+        "ذخیره دستگاه‌های خودم",
+        icon=ft.Icons.SAVE_OUTLINED,
+        visible=False,
+        on_click=save_devices,
+        style=ft.ButtonStyle(bgcolor=GREEN, color="#06251D"),
+    )
+
+    def clear_history(e):
+        def confirm(_):
             ng.history.clear()
             ng.save_history()
             page.pop_dialog()
-            log.controls.clear()
-            out("History cleared!")
+            output.controls.clear()
+            add_output("تاریخچه پاک شد.")
+            page.update()
 
-        def ask_clear(e):
-            page.show_dialog(ft.AlertDialog(
-                title=ft.Text("Clear history?"),
-                actions=[ft.TextButton("No", on_click=lambda e: page.pop_dialog()),
-                         ft.TextButton("Yes, clear", on_click=clear)]))
+        page.show_dialog(
+            ft.AlertDialog(
+                modal=True,
+                title=ft.Text("پاک کردن تاریخچه"),
+                content=ft.Text("مطمئنی می‌خوای تاریخچه بررسی‌ها پاک بشه؟"),
+                actions=[
+                    ft.TextButton("لغو", on_click=lambda e: page.pop_dialog()),
+                    ft.TextButton("پاک کن", on_click=confirm),
+                ],
+            )
+        )
 
-        def toggle_monitor(e):
-            ui["monitor"] += 1
-            me = ui["monitor"]
+    def ping_job():
+        add_output("در حال اجرای Ping به 8.8.8.8 ...")
+        result = subprocess.run(
+            ["ping", "-c", "5", "8.8.8.8"],
+            capture_output=True,
+            text=True,
+            timeout=25,
+        )
+        add_output(result.stdout or result.stderr)
 
-            def watch():
-                last = None
-                out("Monitoring... keep this screen open.")
-                while ui["monitor"] == me:
-                    online = ng.is_online()
-                    if ui["monitor"] == me and online != last:
-                        ng.log_outage("CONNECTED" if online else "DISCONNECTED")
-                        last = online
-                    time.sleep(5)
+    def speed_test_live():
+        """Download test with a live throughput gauge. Uses the same 10 MB test endpoint."""
+        url = "https://speed.cloudflare.com/__down?bytes=10000000"
+        request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        total = 0
+        start = time.perf_counter()
+        window_start = start
+        window_bytes = 0
+        last_mbps = 0.0
 
-            if e.control.value:
-                page.run_thread(watch)
-
-        start.on_click = lambda e: page.run_thread(work)
-        save.on_click = save_devices
-
-        controls = [
-            ft.Row([back, ft.Text(title, size=22, weight=ft.FontWeight.BOLD)]),
-            ft.Container(
-                padding=18, border_radius=22, bgcolor=CARD, shadow=glow(color, 0.3),
-                content=ft.Row(spacing=14, controls=[
-                    ft.Icon(icon, size=46, color=color),
-                    ft.Text(about, color=DIM, expand=True)])),
-        ]
-        if kind == "router":
-            controls.append(router)
-        if kind == "monitor":
-            controls.append(ft.Switch(label="Monitor internet", active_color=color,
-                                      on_change=toggle_monitor))
-        else:
-            controls.append(start)
-        controls += [busy, ft.Container(
-            content=log, bgcolor="#02040A", border_radius=18, padding=12,
-            border=ft.Border.all(1, ft.Colors.with_opacity(0.4, color))), save]
-        if kind == "history":
-            controls.append(ft.TextButton("Clear history", icon=I.DELETE,
-                                          on_click=ask_clear))
-        body.controls = controls
+        speed_status.value = "در حال اتصال به سرور تست..."
+        speed_number.value = "..."
+        speed_ring.value = 0.02
+        speed_ring.color = CYAN
         page.update()
-        if kind in ("auto", "history"):
-            page.run_thread(work)
 
-    def history():
-        ng.show_history()
-        ng.report()
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                while True:
+                    chunk = response.read(65536)
+                    if not chunk:
+                        break
+                    now = time.perf_counter()
+                    total += len(chunk)
+                    window_bytes += len(chunk)
+                    elapsed = now - window_start
 
-    sections = [
-        ("Devices", "Find devices on your Wi-Fi", I.RADAR, CYAN, ng.find_devices, "manual"),
-        ("Router Check", "Look for open ports on your router", I.ROUTER, PINK, ng.check_router, "router"),
-        ("Speed Test", "Downloads about 10 MB", I.SPEED, GOLD, ng.speed_test, "manual"),
-        ("Connection", "Measure response time", I.BOLT, GREEN, ng.connection_test, "auto"),
-        ("Ping", "Ping 8.8.8.8 five times", I.SENSORS, VIOLET, ping, "auto"),
-        ("Internet", "Check DNS status", I.PUBLIC, CYAN, ng.internet_check, "auto"),
-        ("My IP", "Your local address", I.LAN, GREEN, ng.network_info, "auto"),
-        ("Phone Info", "System details", I.PHONE_ANDROID, VIOLET, ng.device_info, "auto"),
-        ("History", "Past tests and report", I.HISTORY, GOLD, history, "history"),
-        ("Save Report", "Save results to a file", I.SAVE, CYAN, ng.save_report, "manual"),
-        ("Outage Monitor", "Log internet disconnects", I.MONITOR_HEART, PINK, None, "monitor"),
-    ]
+                    if elapsed >= 0.25:
+                        last_mbps = (window_bytes * 8) / elapsed / 1_000_000
+                        # Gauge shows live measured throughput on a 0–500 Mbps scale.
+                        speed_ring.value = min(last_mbps / 500.0, 1.0)
+                        speed_number.value = f"{last_mbps:.1f}"
+                        speed_status.value = "در حال اندازه‌گیری سرعت دانلود"
+                        window_start = now
+                        window_bytes = 0
+                        page.update()
 
-    def tile(section):
-        title, about, icon, color = section[:4]
-        return ft.Container(
-            col=6, height=112, border_radius=22, bgcolor=CARD, ink=True,
-            border=ft.Border.all(1, ft.Colors.with_opacity(0.45, color)),
-            shadow=glow(color, 0.15), on_click=lambda e: open_section(*section),
+            duration = max(time.perf_counter() - start, 0.001)
+            average = total * 8 / duration / 1_000_000
+            speed_values["download"] = average
+            speed_ring.value = min(average / 500.0, 1.0)
+            speed_number.value = f"{average:.1f}"
+            speed_status.value = "تست دانلود کامل شد"
+            speed_ring.color = GREEN
+            add_output(f"Download speed: {average:.2f} Mbps")
+            ng.save_line(f"Speed: {average:.2f} Mbps")
+            page.update()
+        except Exception as exc:
+            speed_status.value = "تست سرعت ناموفق بود"
+            speed_number.value = "--"
+            speed_ring.value = 0
+            speed_ring.color = PINK
+            add_output(f"Speed test failed: {exc}")
+            page.update()
+
+    def start_speed(e):
+        run_job(speed_test_live)
+
+    def monitor_changed(e):
+        monitor_state["running"] = e.control.value
+
+        def worker():
+            last = None
+            while monitor_state["running"]:
+                online = ng.is_online()
+                if online != last:
+                    ng.log_outage("CONNECTED" if online else "DISCONNECTED")
+                    last = online
+                time.sleep(5)
+
+        if monitor_state["running"]:
+            page.run_thread(worker)
+
+    def clear_output(e=None):
+        output.controls.clear()
+        page.update()
+
+    def make_action(label, icon, job, color=CYAN):
+        control = ft.Container(
+            width=155,
+            height=112,
+            padding=12,
+            bgcolor=PANEL,
+            border=ft.border.all(1, "#263B59"),
+            border_radius=18,
+            ink=True,
+            on_click=lambda e: run_job(job),
             content=ft.Column(
                 alignment=ft.MainAxisAlignment.CENTER,
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                controls=[ft.Icon(icon, color=color, size=38),
-                          ft.Text(title, size=14, weight=ft.FontWeight.BOLD)]))
+                spacing=9,
+                controls=[
+                    ft.Icon(icon, color=color, size=29),
+                    ft.Text(
+                        label,
+                        color=WHITE,
+                        size=13,
+                        weight=ft.FontWeight.BOLD,
+                        text_align=ft.TextAlign.CENTER,
+                    ),
+                ],
+            ),
+        )
+        action_controls.append(control)
+        return control
 
-    def show_home():
-        ui["log"] = None
-        ui["monitor"] += 1
-        header = ft.Container(
-            border_radius=26, padding=22, shadow=glow(CYAN, 0.4),
-            gradient=ft.LinearGradient(colors=["#0369A1", "#6D28D9"],
-                                       begin=ft.Alignment(-1, -1),
-                                       end=ft.Alignment(1, 1)),
-            content=ft.Row(spacing=14, controls=[
-                ft.Icon(I.SHIELD, size=56, color=ft.Colors.WHITE),
-                ft.Column(spacing=0, controls=[
-                    ft.Text("WIFI SENTRY", size=28, weight=ft.FontWeight.W_900),
-                    ft.Text("Your home Wi-Fi guardian", color=ft.Colors.WHITE_70)])]))
-        body.controls = [header, ft.ResponsiveRow(
-            spacing=12, run_spacing=12, controls=[tile(s) for s in sections])]
-        page.update()
+    def label_title(text):
+        return ft.Container(
+            padding=ft.padding.only(top=4, bottom=2),
+            content=ft.Text(text, color=WHITE, size=17, weight=ft.FontWeight.BOLD),
+        )
 
-    page.add(ft.SafeArea(expand=True, content=body))
+    def info_tile(icon, title, subtitle, color):
+        return ft.Container(
+            expand=True,
+            padding=12,
+            bgcolor=PANEL,
+            border=ft.border.all(1, "#243653"),
+            border_radius=15,
+            content=ft.Column(
+                spacing=5,
+                controls=[
+                    ft.Icon(icon, color=color, size=23),
+                    ft.Text(title, color=WHITE, size=12, weight=ft.FontWeight.BOLD),
+                    ft.Text(subtitle, color=MUTED, size=10),
+                ],
+            ),
+        )
+
+    speed_ring = ft.ProgressRing(
+        value=0,
+        width=190,
+        height=190,
+        stroke_width=12,
+        color=CYAN,
+        bgcolor="#24324A",
+    )
+    speed_number = ft.Text("--", size=36, color=WHITE, weight=ft.FontWeight.BOLD)
+    speed_status = ft.Text("برای شروع تست، دکمه را بزن", size=11, color=MUTED)
+    speed_start = ft.Button(
+        "شروع تست سرعت",
+        icon=ft.Icons.PLAY_ARROW,
+        on_click=start_speed,
+        style=ft.ButtonStyle(
+            bgcolor=CYAN,
+            color="#04121D",
+            padding=ft.padding.symmetric(horizontal=24, vertical=15),
+        ),
+    )
+
+    speed_gauge = ft.Container(
+        padding=20,
+        bgcolor=PANEL,
+        border=ft.border.all(1, "#25445F"),
+        border_radius=22,
+        content=ft.Column(
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=12,
+            controls=[
+                ft.Text("SPEED TEST", color=WHITE, size=20, weight=ft.FontWeight.BOLD),
+                ft.Stack(
+                    width=210,
+                    height=210,
+                    controls=[
+                        ft.Container(
+                            width=210,
+                            height=210,
+                            alignment=ft.alignment.center,
+                            content=speed_ring,
+                        ),
+                        ft.Container(
+                            width=210,
+                            height=210,
+                            alignment=ft.alignment.center,
+                            content=ft.Column(
+                                alignment=ft.MainAxisAlignment.CENTER,
+                                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                                spacing=2,
+                                controls=[
+                                    ft.Text("Download", color=CYAN, size=12),
+                                    speed_number,
+                                    ft.Text("Mbps", color=MUTED, size=11),
+                                ],
+                            ),
+                        ),
+                    ],
+                ),
+                speed_status,
+                speed_start,
+                ft.Row(
+                    alignment=ft.MainAxisAlignment.SPACE_EVENLY,
+                    controls=[
+                        ft.Column(
+                            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                            controls=[
+                                ft.Text("UPLOAD", color=MUTED, size=10),
+                                ft.Text("-- Mbps", color=WHITE, size=13, weight=ft.FontWeight.BOLD),
+                            ],
+                        ),
+                        ft.Container(width=1, height=32, bgcolor="#2A3B56"),
+                        ft.Column(
+                            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                            controls=[
+                                ft.Text("PING", color=MUTED, size=10),
+                                ft.Text("-- ms", color=WHITE, size=13, weight=ft.FontWeight.BOLD),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+
+    header = ft.Container(
+        padding=18,
+        border_radius=24,
+        gradient=ft.LinearGradient(
+            begin=ft.alignment.top_left,
+            end=ft.alignment.bottom_right,
+            colors=["#075B83", "#2456B7", "#6728C8"],
+        ),
+        content=ft.Row(
+            spacing=14,
+            controls=[
+                ft.Icon(ft.Icons.SHIELD, color=WHITE, size=52),
+                ft.Column(
+                    spacing=2,
+                    controls=[
+                        ft.Text("WIFI SENTRY", color=WHITE, size=23, weight=ft.FontWeight.BOLD),
+                        ft.Text("Your home Wi-Fi guardian", color="#D6E5FF", size=12),
+                    ],
+                ),
+            ],
+        ),
+    )
+
+    dashboard = ft.Column(
+        spacing=14,
+        controls=[
+            header,
+            ft.Row(
+                spacing=10,
+                controls=[
+                    info_tile(ft.Icons.WIFI, "Network", "ابزار بررسی شبکه", CYAN),
+                    info_tile(ft.Icons.SHIELD_OUTLINED, "Protection", "ابزارهای تشخیصی", GREEN),
+                ],
+            ),
+            label_title("ابزارهای اصلی"),
+            ft.Row(
+                wrap=True,
+                spacing=10,
+                run_spacing=10,
+                controls=[
+                    make_action("Devices", ft.Icons.RADAR, ng.find_devices, CYAN),
+                    make_action("Router Check", ft.Icons.ROUTER, ng.check_router, PINK),
+                    make_action("Speed Test", ft.Icons.SPEED, lambda: speed_test_live(), YELLOW),
+                    make_action("Connection", ft.Icons.BOLT, ng.connection_test, GREEN),
+                    make_action("Ping", ft.Icons.SENSORS, ping_job, PURPLE),
+                    make_action("Internet", ft.Icons.PUBLIC, ng.internet_check, CYAN),
+                    make_action("My IP", ft.Icons.LAN, ng.network_info, GREEN),
+                    make_action("Phone Info", ft.Icons.PHONE_ANDROID, ng.device_info, PURPLE),
+                    make_action("History", ft.Icons.HISTORY, ng.show_history, YELLOW),
+                    make_action("Save Report", ft.Icons.SAVE, ng.save_report, CYAN),
+                    make_action("Network Report", ft.Icons.BAR_CHART, ng.report, GREEN),
+                ],
+            ),
+            label_title("خروجی بررسی‌ها"),
+            ft.Container(
+                height=190,
+                padding=12,
+                bgcolor=PANEL,
+                border=ft.border.all(1, "#263B59"),
+                border_radius=16,
+                content=ft.Column(
+                    expand=True,
+                    controls=[
+                        ft.Row(
+                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                            controls=[
+                                ft.Text("Live log", color=WHITE, weight=ft.FontWeight.BOLD),
+                                ft.TextButton("پاک کردن", on_click=clear_output),
+                            ],
+                        ),
+                        output,
+                    ],
+                ),
+            ),
+        ],
+    )
+
+    speed_screen = ft.Column(
+        spacing=14,
+        controls=[
+            ft.Text("Speed Test", color=WHITE, size=22, weight=ft.FontWeight.BOLD),
+            ft.Text("سرعت دانلود را به‌صورت زنده اندازه‌گیری کن", color=MUTED, size=12),
+            speed_gauge,
+            ft.Container(
+                padding=14,
+                bgcolor=PANEL,
+                border_radius=16,
+                content=ft.Column(
+                    spacing=8,
+                    controls=[
+                        ft.Text("نکته", color=CYAN, weight=ft.FontWeight.BOLD),
+                        ft.Text(
+                            "برای نتیجه بهتر، دانلودهای دیگر را متوقف کن و نزدیک مودم باش. "
+                            "این نسخه سرعت دانلود را اندازه می‌گیرد؛ مقدار آپلود و Ping هنوز جداگانه محاسبه نمی‌شوند.",
+                            color=MUTED,
+                            size=11,
+                        ),
+                    ],
+                ),
+            ),
+        ],
+    )
+
+    devices_screen = ft.Column(
+        spacing=14,
+        controls=[
+            ft.Text("Devices", color=WHITE, size=22, weight=ft.FontWeight.BOLD),
+            ft.Container(
+                padding=18,
+                bgcolor=PANEL,
+                border=ft.border.all(1, "#21465B"),
+                border_radius=18,
+                content=ft.Row(
+                    spacing=12,
+                    controls=[
+                        ft.Icon(ft.Icons.RADAR, color=CYAN, size=42),
+                        ft.Column(
+                            spacing=3,
+                            controls=[
+                                ft.Text("Find devices on your Wi-Fi", color=WHITE, size=14, weight=ft.FontWeight.BOLD),
+                                ft.Text("فقط شبکه خانگی خودت یا شبکه‌ای که اجازه بررسی آن را داری", color=MUTED, size=10),
+                            ],
+                        ),
+                    ],
+                ),
+            ),
+            ft.Button(
+                "شروع بررسی دستگاه‌ها",
+                icon=ft.Icons.PLAY_ARROW,
+                on_click=lambda e: run_job(ng.find_devices),
+                style=ft.ButtonStyle(bgcolor=CYAN, color="#04121D"),
+            ),
+            save_devices_button,
+            ft.Container(
+                height=390,
+                padding=12,
+                bgcolor=PANEL,
+                border=ft.border.all(1, "#21465B"),
+                border_radius=16,
+                content=ft.Column(
+                    expand=True,
+                    controls=[
+                        ft.Text("نتایج بررسی", color=WHITE, weight=ft.FontWeight.BOLD),
+                        output,
+                    ],
+                ),
+            ),
+        ],
+    )
+
+    router_screen = ft.Column(
+        spacing=12,
+        controls=[
+            ft.Text("Router Check", color=WHITE, size=22, weight=ft.FontWeight.BOLD),
+            ft.Text("بررسی محدود پورت‌های مودم خانگی خودت", color=MUTED, size=12),
+            router_ip,
+            ft.Button(
+                "شروع بررسی مودم",
+                icon=ft.Icons.ROUTER,
+                on_click=lambda e: run_job(ng.check_router),
+                style=ft.ButtonStyle(bgcolor=PINK, color=WHITE),
+            ),
+            ft.Container(
+                height=390,
+                padding=12,
+                bgcolor=PANEL,
+                border=ft.border.all(1, "#4B2948"),
+                border_radius=16,
+                content=ft.Column(
+                    expand=True,
+                    controls=[ft.Text("نتایج", color=WHITE, weight=ft.FontWeight.BOLD), output],
+                ),
+            ),
+        ],
+    )
+
+    body = ft.Container(expand=True, padding=16, content=dashboard)
+
+    def show_screen(name):
+        current_screen["name"] = name
+        if name == "home":
+            body.content = dashboard
+        elif name == "speed":
+            body.content = speed_screen
+        elif name == "devices":
+            body.content = devices_screen
+        elif name == "router":
+            body.content = router_screen
+        body.update()
+
+    nav = ft.NavigationBar(
+        selected_index=0,
+        bgcolor="#0D1526",
+        indicator_color="#173B55",
+        destinations=[
+            ft.NavigationBarDestination(icon=ft.Icons.HOME_OUTLINED, selected_icon=ft.Icons.HOME, label="خانه"),
+            ft.NavigationBarDestination(icon=ft.Icons.SPEED, label="سرعت"),
+            ft.NavigationBarDestination(icon=ft.Icons.DEVICES, label="دستگاه‌ها"),
+            ft.NavigationBarDestination(icon=ft.Icons.ROUTER, label="مودم"),
+        ],
+        on_change=lambda e: show_screen(["home", "speed", "devices", "router"][e.control.selected_index]),
+    )
+
+    page.add(
+        ft.Column(
+            expand=True,
+            spacing=0,
+            controls=[
+                body,
+                ft.Container(padding=ft.padding.symmetric(horizontal=16), content=busy),
+                nav,
+            ],
+        )
+    )
+
     ng.load_history()
-    show_home()
 
 
 ft.run(main)
